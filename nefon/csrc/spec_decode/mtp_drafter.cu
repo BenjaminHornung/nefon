@@ -1,6 +1,7 @@
 #include "kernel_contract.cuh"
 #include "arena_allocator.cuh"
 #include "host_hugepage_dma.cuh"
+#include "mtp_nanospec.cuh"
 #include "sampler_248k.cuh"
 #include "exl3_sm86/mcg_codebook.cuh"
 
@@ -276,6 +277,7 @@ void launch_mtp_single_step(
     void* scratch,
     cublasHandle_t cublas,
     cudaStream_t stream,
+    int32_t* d_out_tok_i32,
     int idx_reuse_mode
 ) {
     if (!weights.mtp.loaded || mtp_pos < 0) return;
@@ -329,16 +331,22 @@ void launch_mtp_single_step(
         d_mixed, l0.qsa, /*qsa_ord=*/0, mtp_kv, mtp_pos, d_sub_y, work, 1, stream,
         /*d_past_len=*/nullptr, /*force_sparse_graph=*/false, /*cublas=*/nullptr, /*speculative_verify=*/false,
         /*photon=*/nullptr, /*tier2=*/nullptr, /*d_branch_b_idx=*/nullptr, /*batch_desc=*/nullptr,
-        /*kv_base_offset=*/0, /*idx_raw_override=*/nullptr, idx_reuse_mode);
+        /*kv_base_offset=*/0, /*idx_raw_override=*/nullptr, /*hoist_wht_override=*/-1, idx_reuse_mode);
     launch_gated_residual_mix(
         d_out_streams, l0.mlp_hc, d_sub_y, d_post_a, d_mixed, d_post_b, work, cublas, 1, stream);
     launch_moe_forward(d_mixed, l0.moe, d_sub_y, work, 1, stream);
     launch_gated_residual_apply(d_out_streams, d_sub_y, d_post_b, 1, stream);
 
-    // 4. Collapse streams via mtp.final_mixer -> shared 6-bpw lm_head (248,320 vocab)
+    // 4. Collapse streams via mtp.final_mixer -> NanoSpec sub-vocab INT8 argmax OR shared 6-bpw lm_head
     launch_gated_residual_mix(
         d_out_streams, weights.mtp.final_mixer, nullptr, nullptr, d_mixed, nullptr, work, cublas, 1, stream);
-    launch_exl3_linear(d_mixed, work, weights.lm_head, d_out_logits, nullptr, 1, stream);
+    if (d_out_tok_i32 != nullptr && weights.mtp_nanospec.valid()) {
+        launch_mtp_nanospec_argmax(
+            d_mixed, weights.lm_head, weights.mtp_nanospec,
+            d_out_tok_i32, reinterpret_cast<float*>(work), stream);
+    } else if (d_out_logits != nullptr) {
+        launch_exl3_linear(d_mixed, work, weights.lm_head, d_out_logits, nullptr, 1, stream);
+    }
 
     HF_CUDA_CHECK(cudaPeekAtLastError());
 }
