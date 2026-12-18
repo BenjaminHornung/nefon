@@ -335,9 +335,9 @@ void test_moe_decode_verify() {
         DeviceBuffer<float> d_out0(out_count);
         DeviceBuffer<float> d_out1(out_count);
         launch_moe_forward(d_x.ptr, moe, d_out0.ptr, d_scratch.ptr, M, stream,
-                           nullptr, nullptr, nullptr, -1, 0);
+                           nullptr, nullptr, nullptr, -1, nullptr, 0);
         launch_moe_forward(d_x.ptr, moe, d_out1.ptr, d_scratch.ptr, M, stream,
-                           nullptr, nullptr, nullptr, -1, 1);
+                           nullptr, nullptr, nullptr, -1, nullptr, 1);
         HF_CUDA_CHECK(cudaGetLastError());
         HF_CUDA_CHECK(cudaDeviceSynchronize());
 
